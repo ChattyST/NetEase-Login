@@ -19,8 +19,8 @@ const marker = path.join(archive, 'switch.json');
 const filename = 'ChattyST-NetEase.mjs';
 const target = path.join(plugins, filename);
 const flag = 'enableServerPlugins';
-const current = '7883b6bf38ebe3ca9fbb417337aae50a9d1a52fa8ac4ec1a9e175788431418a2';
-const known = new Set([current, 'f233229b61b10c5d7a18bd7aef980a050996ef089ccc11857512d3f79ea2b899']);
+const current = '7319ba523d7363929b59350552df007a2db4db5236eca5918bb7d03b10d58f91';
+const known = new Set([current, '7883b6bf38ebe3ca9fbb417337aae50a9d1a52fa8ac4ec1a9e175788431418a2', 'f233229b61b10c5d7a18bd7aef980a050996ef089ccc11857512d3f79ea2b899']);
 const hash = data => createHash('sha256').update(data).digest('hex');
 const stat = file => fs.lstatSync(file, { throwIfNoEntry: false });
 const write = (file, data, mode = 0o600) => fs.writeFileSync(file, data, { flag: 'wx', mode });
@@ -103,18 +103,21 @@ function inventory() {
 
 async function main() {
     const op = process.argv[2];
-    check(process.argv.length === 3 && ['install', 'uninstall'].includes(op), '请明确指定 install 或 uninstall。');
-    const install = op === 'install';
+    check(process.argv.length === 3 && ['install', 'update', 'uninstall'].includes(op), '请指定 install、update 或 uninstall。');
+    const updating = op === 'update';
+    const install = op !== 'uninstall';
     inspectRoot();
     const { mine, others } = inventory();
+    if (updating) check(mine.length > 0, '没有找到已安装的账号服务。请在扩展中查看首次安装命令。');
     const source = install && read(path.join(__dirname, 'index.mjs')).replace(/\r\n/g, '\n');
     if (install) check(hash(source) === current, '账号服务文件不完整或版本不符，请先更新扩展。');
     const plan = planConfig(install, others.length);
     const change = plan.before !== plan.after;
+    if (updating) check(!change, '服务器插件尚未启用。原地更新不会改动开关，请先由房主检查配置。');
     const keep = install && mine.some(x => x.file === target && x.digest === current);
     const retire = mine.filter(x => !keep || x.file !== target);
     if (!change && !retire.length && (!install || keep) && plan.recorded === plan.next) {
-        console.log(install ? '账号服务已安装并启用，无需重复安装。' : '未发现需要卸载的 ChattyST 账号服务。');
+        console.log(install ? '账号服务已是 1.2.0，启动酒馆即可。' : '未发现需要卸载的 ChattyST 账号服务。');
         return;
     }
     if (plan.turningOn && others.length) {
@@ -164,6 +167,10 @@ async function main() {
     }
     if (change || retire.length) console.log('本机备份目录 ' + path.relative(root, backup));
     if (!install && others.length) console.log('检测到其他插件，已保留服务器插件开关。');
+    if (updating) {
+        console.log('账号服务已更新到 1.2.0。启动酒馆后刷新页面。');
+        return;
+    }
     console.log(install
         ? '账号服务已安装。启动酒馆后，打开「ChattyST · 网易云登录」扫码。'
         : '账号服务已卸载。启动酒馆后，在「管理扩展程序」删除「ChattyST · 网易云登录」并刷新。');

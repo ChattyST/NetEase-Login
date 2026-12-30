@@ -32,7 +32,7 @@ Copyright (c) 2026 ChattyST
 - [Matt Zabriskie 和 Axios 贡献者](https://github.com/axios/axios) 提供 HTTP 客户端。
 - [CryptoJS](https://github.com/brix/crypto-js) 与 [Digital Bazaar · Forge](https://github.com/digitalbazaar/forge) 提供上游模块使用的工具库。
 */
-/*! ChattyST · 网易云音乐 | SillyTavern server plugin | 1.0.0
+/*! ChattyST · 网易云音乐 | SillyTavern server plugin | 1.2.0
  * 内含 NeteaseCloudMusicApi 4.34.1 的部分模块和依赖，第三方许可见文件末尾。
  * 仅使用酒馆现有端口。扫码状态按酒馆用户和浏览器隔离，保存在进程内存。
  */
@@ -45592,8 +45592,10 @@ var require_request = __commonJS({
             reject(answer);
           }
         }).catch((err) => {
-          answer.status = 502;
-          answer.body = { code: 502, msg: err.message || err };
+          const throttled = err?.response?.status === 429;
+          answer.status = throttled ? 429 : 502;
+          answer.body = { code: answer.status };
+          if (throttled) answer.retryAfter = err.response.headers?.["retry-after"];
           logger.error(answer);
           reject(answer);
         });
@@ -50458,6 +50460,7 @@ var require_song_url_v1 = __commonJS({
 import { randomBytes, createHash } from "node:crypto";
 import { createCipheriv, createDecipheriv, hkdfSync } from "node:crypto";
 var PAGE = 100;
+const serviceVersion = "1.2.0";
 var { cookieToJson } = require_util();
 var request = require_request();
 var api = {
@@ -50527,8 +50530,92 @@ function songs(list) {
 function fresh(p) {
   return !!p && Date.now() < p.until;
 }
+// QR callbacks return separate Set-Cookie lines. Older on-device saves can
+// contain joined lines with attributes. Keep account state on this session only.
+function sessionPairs(value) {
+  const pairs = new Map();
+  for (const field of String(value || "").split(";")) {
+    const split = field.indexOf("=");
+    if (split < 1) continue;
+    const key = field.slice(0, split).trim(), val = field.slice(split + 1).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,79}$/.test(key) || !val || /[\x00-\x20\x7f]/.test(val)) continue;
+    if (/^(?:path|expires|domain|secure|httponly|max-age|samesite|priority|partitioned|__proto__|constructor|prototype)$/i.test(key)) continue;
+    pairs.set(key, val);
+  }
+  return pairs;
+}
+function sessionString(pairs) {
+  const text = [...pairs].map(([key, value]) => key + "=" + value).join("; ");
+  if (!pairs.get("MUSIC_U") || text.length > 14000) throw new UserError("登录凭据已失效，请重新扫码。", "expired");
+  return text;
+}
+function mergeSession(current, sent, lines) {
+  if (!Array.isArray(lines) || !lines.length) return current;
+  const pairs = sessionPairs(current), snapshot = sessionPairs(sent);
+  const unchanged = new Set(["MUSIC_U", "__csrf"].filter(k => pairs.get(k) === snapshot.get(k)));
+  for (const line of lines) {
+    if (typeof line !== "string" || /[\r\n]/.test(line)) continue;
+    const [field, ...attributes] = line.split(";");
+    const equal = field.indexOf("="), key = field.slice(0, equal).trim();
+    if (equal < 1 || !unchanged.has(key)) continue;
+    const attr = attributes.map(x => x.trim());
+    if (attr.some(x => /^path=/i.test(x) && x.toLowerCase() !== "path=/")) continue;
+    const age = attr.find(x => /^max-age=-?\d+$/i.test(x));
+    const expires = attr.find(x => /^expires=/i.test(x));
+    const expired = age ? Number(age.slice(8)) <= 0 : expires && Date.parse(expires.slice(8)) <= Date.now();
+    const value = field.slice(equal + 1).trim();
+    if (!value || expired) pairs.delete(key);
+    else if (!/[\x00-\x20\x7f]/.test(value)) pairs.set(key, value);
+  }
+  return sessionString(pairs);
+}
+function playbackPause(code, retry) {
+  const now = Date.now();
+  const value = String(retry || "").trim();
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
+  const until = now + Math.max(60000, Number.isFinite(delay) ? delay : 0);
+  return { code, until };
+}
+function startPause(state, code, retry) {
+  const hold = playbackPause(code, retry);
+  if (!state.hold || state.hold.until <= hold.until) state.hold = hold;
+  return pausedError(state.hold);
+}
+function pausedError(hold) {
+  const reason = hold.code === 429 ? "播放请求较频繁" : "网易云未接受播放请求";
+  const seconds = Math.max(1, Math.ceil((hold.until - Date.now()) / 1000));
+  return Object.assign(new UserError(reason + "（" + hold.code + "），本机暂停重试 " + seconds + " 秒。", hold.code === 429 ? "wait" : "rejected"),
+    { serviceCode: hold.code, retryAt: hold.until });
+}
 function createAccount(ncm2) {
   let active = null, qr = null, nextQR = 0;
+  // Single path for an authenticated web session. Never replay a refused request.
+  const playback = new WeakMap();
+  async function requestPlayback(session, key) {
+    let state = playback.get(session);
+    if (!state) {
+      state = { pending: new Map(), hold: null };
+      playback.set(session, state);
+    }
+    if (fresh(state.hold)) throw pausedError(state.hold);
+    if (state.pending.has(key)) return state.pending.get(key);
+    const task = (async () => {
+      // Use the same SDK web session as login_status and user_playlist.
+      const b = await call("song_url_v1", { id: key, level: "standard", crypto: "weapi" }, session);
+      const row = Array.isArray(b.data) ? b.data.find(r => id(r?.id) === key) : null;
+      const code = Number(row?.code ?? 200);
+      if (code === 429 || code === -460 || code === 460) {
+        throw startPause(state, code);
+      }
+      if (!row || code !== 200 || !row.url) throw new UserError("当前账号暂时无法播放这首歌。", "unavailable");
+      const url = checkURL(row.url);
+      if (!url) throw new UserError("网易云返回的播放地址不可用。", "unavailable");
+      return { url, id: key, preview: !!(row.freeTrialInfo || row.freeTrail || row.trialInfo) };
+    })();
+    state.pending.set(key, task);
+    try { return await task; }
+    finally { state.pending.delete(key); }
+  }
   async function call(name, args = {}, session = null, raw = false) {
     let timer;
     try {
@@ -50554,9 +50641,15 @@ function createAccount(ncm2) {
         if (session && active === session) active = null;
         throw new UserError("\u767B\u5F55\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u626B\u7801\u3002", "expired");
       }
-      if (code === 429 || code === -460) throw new UserError("\u8BF7\u6C42\u8F83\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002", "wait");
+      if (code === 429 || code === -460 || code === 460) {
+        if (name === "song_url_v1" && session) {
+          throw startPause(playback.get(session), code, res.retryAfter);
+        }
+        throw new UserError(code === 429 ? "请求较频繁（429），请稍后再试。" : "网易云未接受本次请求（" + code + "）。", code === 429 ? "wait" : "rejected");
+      }
       if ([401, 403, 405].includes(code)) throw new UserError("\u7F51\u6613\u4E91\u6CA1\u6709\u5141\u8BB8\u8FD9\u6B21\u8BF7\u6C42\uFF0C\u8BF7\u5728\u5B98\u65B9 App \u67E5\u770B\u8D26\u53F7\u72B6\u6001\u3002", "denied");
       if (code !== 200) throw new UserError("\u7F51\u6613\u4E91\u6682\u672A\u5B8C\u6210\u8BF7\u6C42" + (Number.isFinite(code) ? "\uFF08" + code + "\uFF09" : "") + "\u3002");
+      if (session) session.cookie = mergeSession(session.cookie, opts.cookie, res.cookie);
       return b;
     } finally {
       clearTimeout(timer);
@@ -50655,12 +50748,14 @@ function createAccount(ncm2) {
             qr = null;
             return { state: 800 };
           }
-          const cookie = r.body.cookie || r.cookie?.join(";");
+          const cookie = Array.isArray(r.cookie) && r.cookie.length
+            ? r.cookie.filter(x => typeof x === "string").map(x => x.split(";", 1)[0]).join("; ")
+            : r.body.cookie;
           if (!cookie || typeof cookie !== "string") {
             qr = null;
             throw new UserError("\u672A\u6536\u5230\u786E\u8BA4\u7684\u767B\u5F55\u72B6\u6001\uFF0C\u8BF7\u91CD\u65B0\u626B\u7801\u3002", "expired");
           }
-          p.pending = { cookie, owner, pending: true };
+          p.pending = { cookie: sessionString(sessionPairs(cookie)), owner, pending: true };
         }
         const next = p.pending;
         const info2 = await call("login_status", {}, next);
@@ -50717,20 +50812,16 @@ function createAccount(ncm2) {
     }
     if (op === "play") {
       need(key);
-      const b = await call("song_url_v1", { id: key, level: "standard" }, s);
-      const row = Array.isArray(b.data) ? b.data.find((r) => id(r?.id) === key) : null;
-      if (!row || row.code != null && +row.code !== 200 || !row.url) throw new UserError("\u5F53\u524D\u8D26\u53F7\u6682\u65F6\u65E0\u6CD5\u64AD\u653E\u8FD9\u9996\u6B4C\u3002", "unavailable");
-      const url = checkURL(row.url);
-      if (!url) throw new UserError("\u64AD\u653E\u5730\u5740\u4E0D\u5C5E\u4E8E\u652F\u6301\u7684\u7F51\u6613\u4E91\u57DF\u540D\u3002", "unavailable");
-      return { url, id: key, preview: !!(row.freeTrialInfo || row.freeTrail || row.trialInfo) };
+      return requestPlayback(s, key);
     }
     bad();
   }
   return { action, connected: () => !!active, credential: () => active?.cookie, async restore(owner, cookie) {
-    const info2 = await call("login_status", {}, { cookie, pending: true });
+    const next = { cookie: sessionString(sessionPairs(cookie)), pending: true };
+    const info2 = await call("login_status", {}, next);
     const profile = info2.data?.profile ?? info2.profile, uid = id(profile?.userId ?? info2.data?.account?.id);
     if (!uid) throw new UserError("\u767B\u5F55\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u626B\u7801\u3002", "expired");
-    active = { owner, cookie, uid, nickname: msg(profile?.nickname, 55) || "\u7F51\u6613\u4E91\u7528\u6237", label: randomBytes(12).toString("hex"), lists: /* @__PURE__ */ new Map(), likes: null };
+    active = { owner, cookie: next.cookie, uid, nickname: msg(profile?.nickname, 55) || "\u7F51\u6613\u4E91\u7528\u6237", label: randomBytes(12).toString("hex"), lists: /* @__PURE__ */ new Map(), likes: null };
   }, clear() {
     if (active) {
       active.cookie = "";
@@ -50820,8 +50911,8 @@ async function init(router) {
     const cookieName = "chatty_device_" + createHash("sha256").update(context).digest("hex").slice(0, 16);
     const options = { httpOnly: true, sameSite: "strict", secure, path: "/api/plugins/chattyst-netease/" };
     const raw = (req.get("cookie") || "").split(";").map((s) => s.trim()).find((v) => v.startsWith(cookieName + "="));
-    const ok = (data) => res.json({ pocket: 1, ok: true, ...data });
-    const fail = (error, tag = "failed") => res.json({ pocket: 1, ok: false, error, tag });
+    const ok = (data) => res.json({ pocket: 1, ok: true, ...data, serviceVersion });
+    const fail = (error, tag = "failed", limits = {}) => res.json({ pocket: 1, ok: false, error, tag, ...limits, serviceVersion });
     let device = raw?.slice(cookieName.length + 1);
     if (!/^[a-f0-9]{64}$/.test(device || "")) device = "";
     const id2 = () => createHash("sha256").update(context + device).digest("hex");
@@ -50881,7 +50972,8 @@ async function init(router) {
         res.clearCookie(cookieName, options);
         if (body.op === "status") return ok({ connected: false });
       }
-      if (err instanceof UserError) return fail(err.message, err.tag);
+      if (err instanceof UserError) return fail(err.message, err.tag, err.retryAt
+          ? { serviceCode: err.serviceCode, retryAt: err.retryAt } : {});
       return fail("\u7F51\u6613\u4E91\u8FDE\u63A5\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002");
     } finally {
       slot.live--;

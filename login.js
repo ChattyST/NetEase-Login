@@ -3,6 +3,7 @@
  * Copyright (c) 2026 ChattyST. 允许非商业二改和分享，请保留署名、致谢与许可。
  * 许可见 LICENSE，致谢见 README.md。依赖声明保留在服务端入口 index.mjs。
  */
+const VERSION = '1.2.0';
 const ID = 'chatty-netease-login';
 const ENDPOINT = '/api/plugins/chattyst-netease/v1';
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -146,7 +147,16 @@ function setupPanel() {
     const setup = element('details', 'cn-setup');
     const body = element('div');
     body.append(element('p', '', '正在确认安装位置…'));
-    setup.append(element('summary', '', '安装与卸载 · 仅房主'), body);
+    const title = element('summary', '', '安装与卸载 · 仅房主');
+    setup.append(title, body);
+    let action = 'install';
+    let refresh = () => {};
+    setup.forService = version => {
+        const update = version !== null && (!version || /^1\.[01]\./.test(version));
+        action = update ? 'update' : 'install';
+        title.textContent = update ? '更新账号服务 · 仅房主' : '安装与卸载 · 仅房主';
+        refresh();
+    };
     let initialized = false;
     setup.addEventListener('toggle', async () => {
         if (!setup.open || initialized) return;
@@ -175,6 +185,8 @@ function setupPanel() {
         mode.append(termux, 'Termux · ~/SillyTavern，执行后启动酒馆');
         const steps = element('p');
         const install = commandRow('复制安装命令');
+        const upgrade = commandRow('复制更新命令');
+        const note = element('p', 'cn-note');
         const remove = commandRow('复制卸载命令');
         const uninstall = element('details', 'cn-uninstall');
         uninstall.append(element('summary','','卸载账号服务'),
@@ -188,13 +200,20 @@ function setupPanel() {
             steps.textContent = termux.checked
                 ? '复制命令，在 Termux 按 Ctrl+C 停下酒馆，再粘贴并回车。使用其他目录时请取消勾选。'
                 : '复制命令，停止酒馆后在 SillyTavern 主目录粘贴并执行，再按平时的方式启动酒馆。';
+            const upgrading = action === 'update';
+            install.row.hidden = upgrading;
+            upgrade.row.hidden = !upgrading;
+            note.textContent = upgrading
+                ? '只更新账号服务，保留原配置、主题和歌单。启动后刷新页面。'
+                : '每台酒馆只需安装一次。开启服务器插件前会备份配置，请确认其他插件也可信。';
             install.set(line('install'));
+            upgrade.set(line('update'));
             remove.set(line('uninstall'));
         }
         termux.addEventListener('change', update);
+        refresh = update;
         update();
-        body.replaceChildren(mode, steps, install.row,
-            element('p','cn-note','每台酒馆只需安装一次。开启服务器插件前会备份配置，请确认其他插件也可信。'), uninstall);
+        body.replaceChildren(mode, steps, install.row, upgrade.row, note, uninstall);
     });
     return setup;
 }
@@ -254,9 +273,17 @@ function mount(host) {
         clear();
         setup.hidden = false;
         if (error.missing) {
+            setup.forService(null);
             display('扩展已安装，账号服务未开启', '自己搭的酒馆请复制下方安装命令。使用他人的酒馆请联系房主。',retry());
             setup.open = true;
         } else display('未能连接',error.message,retry());
+    }
+    function serviceNotice(info) {
+        const version = info?.serviceVersion || '';
+        setup.forService(version);
+        if (version === VERSION) return '账号服务 ' + VERSION + '。';
+        if (!version || /^1\.[01]\./.test(version)) return '账号服务仍是旧版，请房主展开下方更新项。';
+        return '请检查网页扩展与账号服务的版本。';
     }
     function showSignedIn(info) {
         if (info.connected !== true || !/^[1-9]\d{0,19}$/.test(String(info.uid))
@@ -266,15 +293,15 @@ function mount(host) {
         const saved = saveState(info);
         const nick = String(info.nickname || '网易云用户').slice(0,55);
         const caption = saved ? '本机记住至 ' + new Date(info.until).toLocaleDateString('zh-CN') + '。' : '本次酒馆运行期间有效。';
-        display('已连接 · ' + nick, caption + '已有 ChattyST 播放器可在刷新后同步账号。',button('刷新状态',check),button('退出登录', () => {
+        display('已连接 · ' + nick, caption + serviceNotice(info) + '刷新后可同步到播放器。',button('刷新状态',check),button('退出登录', () => {
             display('退出网易云登录？','会断开当前酒馆的连接，并清除本机记住的状态。',button('取消',check),button('确认退出',logout,true));
         }));
     }
-    function showReady(message = '') {
+    function showReady(message = '', notice = '') {
         clear();
-        display(message || '账号服务已连接', local
+        display(message || '账号服务已连接', notice + (local
             ? '用网易云音乐 App 扫码确认。默认仅在本次酒馆运行期间登录。'
-            : '当前酒馆的服务器将处理登录凭据。只在信任的酒馆扫码。',
+            : '当前酒馆的服务器将处理登录凭据。只在信任的酒馆扫码。'),
             button('扫码登录',login,true));
         checkbox.checked = false;
         choice.hidden = !local;
@@ -293,7 +320,7 @@ function mount(host) {
             if (signal.aborted) return;
             if (info.connected) return showSignedIn(info);
             if (resume) saveState(null);
-            showReady();
+            showReady('', serviceNotice(info));
         } catch (err) { if (!signal.aborted) report(err); }
     }
     async function login() {
