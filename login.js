@@ -5,7 +5,6 @@
  */
 const ID = 'chatty-netease-login';
 const ENDPOINT = '/api/plugins/chattyst-netease/v1';
-const INSTALL = 'node plugins.js install https://github.com/ChattyST/NetEase-Login.git';
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const safe = local || location.protocol === 'https:';
 const context = () => window.SillyTavern?.getContext?.();
@@ -98,6 +97,108 @@ async function call(op, data, signal) {
     }
 }
 
+// SillyTavern serves personal and global extensions at the same URL.
+// Use its in-memory scope and user data. Never interpolate arbitrary input into a shell.
+async function setupLocation() {
+    const [{extensionTypes}, user] = await Promise.all([
+        import('/scripts/extensions.js'), import('/scripts/user.js'),
+    ]);
+    if (user.isAdmin?.() === false) return null;
+    const type = extensionTypes?.['third-party/NetEase-Login'];
+    if (type === 'global') return 'public/scripts/extensions/third-party/NetEase-Login/setup.cjs';
+    const handle = user.getCurrentUserHandle?.() ?? user.currentUser?.handle
+        ?? (!user.accountsEnabled ? 'default-user' : '');
+    if (type !== 'local' || !/^[A-Za-z0-9_-]{1,128}$/.test(handle)) throw new Error();
+    return 'data/' + handle + '/extensions/NetEase-Login/setup.cjs';
+}
+
+function commandRow(label) {
+    const row = element('div', 'cn-command');
+    const code = element('code');
+    const copy = button(label, async () => {
+        let ok = false;
+        try {
+            await navigator.clipboard.writeText(code.textContent);
+            ok = true;
+        } catch {
+            const sel = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+            try { ok = document.execCommand('copy'); } catch { /* Long press still works. */ }
+            if (ok) sel?.removeAllRanges();
+        }
+        copy.textContent = ok ? '已复制' : '请长按上方命令复制';
+        clearTimeout(timer);
+        timer = setTimeout(() => { copy.textContent = label; }, 2400);
+    });
+    let timer;
+    row.append(code, copy);
+    return { row, set(text) {
+        clearTimeout(timer);
+        code.textContent = text;
+        copy.textContent = label;
+    }};
+}
+
+function setupPanel() {
+    const setup = element('details', 'cn-setup');
+    const body = element('div');
+    body.append(element('p', '', '正在确认安装位置…'));
+    setup.append(element('summary', '', '安装与卸载 · 仅房主'), body);
+    let initialized = false;
+    setup.addEventListener('toggle', async () => {
+        if (!setup.open || initialized) return;
+        initialized = true;
+        let script;
+        try { script = await setupLocation(); }
+        catch {
+            body.textContent = '未识别安装位置。请查看 GitHub 说明中的手动路径。';
+            const link = element('a', '', '查看说明');
+            link.href = 'https://github.com/ChattyST/NetEase-Login#安装与更新';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            body.append(link);
+            initialized = false;
+            return;
+        }
+        if (!script) {
+            body.textContent = '请由房主在酒馆服务器上操作。只想停止使用时，退出登录并停用自己的扩展即可。';
+            return;
+        }
+        const mode = element('label','cn-mode');
+        const termux = element('input');
+        termux.type = 'checkbox';
+        termux.autocomplete = 'off';
+        termux.checked = local && /Android/i.test(navigator.userAgent);
+        mode.append(termux, 'Termux · ~/SillyTavern，执行后启动酒馆');
+        const steps = element('p');
+        const install = commandRow('复制安装命令');
+        const remove = commandRow('复制卸载命令');
+        const uninstall = element('details', 'cn-uninstall');
+        uninstall.append(element('summary','','卸载账号服务'),
+            element('p','','先退出登录，再复制下方命令。请在删除扩展前执行，共用酒馆会影响所有人。'),
+            remove.row,
+            element('p','','启动酒馆后，去「管理扩展程序」删除「ChattyST · 网易云登录」并刷新。歌单和主题会保留。'));
+        function update() {
+            const prefix = termux.checked ? 'cd ~/SillyTavern && ' : '';
+            const suffix = termux.checked ? ' && bash start.sh' : '';
+            const line = op => prefix + 'node ' + script + ' ' + op + suffix;
+            steps.textContent = termux.checked
+                ? '复制命令，在 Termux 按 Ctrl+C 停下酒馆，再粘贴并回车。使用其他目录时请取消勾选。'
+                : '复制命令，停止酒馆后在 SillyTavern 主目录粘贴并执行，再按平时的方式启动酒馆。';
+            install.set(line('install'));
+            remove.set(line('uninstall'));
+        }
+        termux.addEventListener('change', update);
+        update();
+        body.replaceChildren(mode, steps, install.row,
+            element('p','cn-note','每台酒馆只需安装一次。开启服务器插件前会备份配置，请确认其他插件也可信。'), uninstall);
+    });
+    return setup;
+}
+
 function mount(host) {
     if (mounted || document.getElementById(ID)) return;
     const root = element('div','extension_container');
@@ -118,26 +219,8 @@ function mount(host) {
     choice.append(checkbox, '在这台设备记住登录，最长 30 天');
     choice.hidden = true;
     const actions = element('div','cn-actions');
-    const setup = element('details','cn-setup');
+    const setup = setupPanel();
     setup.hidden = true;
-    const command = element('code','',INSTALL);
-    const copy = button('复制命令', async () => {
-        try {
-            await navigator.clipboard.writeText(INSTALL);
-            copy.textContent = '已复制';
-        } catch {
-            const sel = window.getSelection();
-            const range = document.createRange();
-            range.selectNodeContents(command);
-            sel?.removeAllRanges();
-            sel?.addRange(range);
-            copy.textContent = '请长按复制';
-        }
-    });
-    setup.append(element('summary','','管理员设置'),
-        element('p','','房主只需在 SillyTavern 主目录安装一次。已安装同款服务的酒馆不用重复安装。'),
-        command,copy,
-        element('p','','确认 plugins 里的插件都可信，在 config.yaml 中设置 enableServerPlugins: true，然后重启酒馆服务。'));
     panel.append(state, hint, image, choice, actions, setup);
     drawer.append(title,panel);
     root.append(drawer);
@@ -154,7 +237,6 @@ function mount(host) {
         choice.hidden = true;
         setup.hidden = true;
         setup.open = false;
-        copy.textContent = '复制命令';
     }
     function begin() {
         clear();
@@ -170,15 +252,17 @@ function mount(host) {
     const retry = () => button('重新检查', check, true);
     function report(error) {
         clear();
+        setup.hidden = false;
         if (error.missing) {
-            display('扩展已安装，账号服务未开启', '扫码需要当前酒馆的账号服务。请联系房主，或展开下方的管理员设置。',retry());
-            setup.hidden = false;
+            display('扩展已安装，账号服务未开启', '自己搭的酒馆请复制下方安装命令。使用他人的酒馆请联系房主。',retry());
+            setup.open = true;
         } else display('未能连接',error.message,retry());
     }
     function showSignedIn(info) {
         if (info.connected !== true || !/^[1-9]\d{0,19}$/.test(String(info.uid))
             || !/^[a-f0-9]{24}$/.test(info.session || '')) throw new Error('尚未确认账号，请重试。');
         clear(false);
+        setup.hidden = false;
         const saved = saveState(info);
         const nick = String(info.nickname || '网易云用户').slice(0,55);
         const caption = saved ? '本机记住至 ' + new Date(info.until).toLocaleDateString('zh-CN') + '。' : '本次酒馆运行期间有效。';
@@ -194,6 +278,7 @@ function mount(host) {
             button('扫码登录',login,true));
         checkbox.checked = false;
         choice.hidden = !local;
+        setup.hidden = false;
     }
     async function check() {
         const signal = begin();

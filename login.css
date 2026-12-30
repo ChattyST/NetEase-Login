@@ -106,3 +106,29 @@
     user-select: text;
 }
 #chatty-netease-login .cn-setup p { margin: .5em 0; }
+#chatty-netease-login .cn-mode {
+    display: flex;
+    align-items: center;
+    gap: .55em;
+    padding: .3em 0;
+    cursor: pointer;
+}
+#chatty-netease-login .cn-command button {
+    width: 100%;
+    font-size: 1em;
+    color: var(--cn-accent);
+    background: color-mix(in srgb, var(--cn-accent) 7%, transparent);
+}
+#chatty-netease-login .cn-command code {
+    -webkit-user-select: text;
+    user-select: all;
+    line-height: 1.5;
+    text-align: left;
+    direction: ltr;
+}
+#chatty-netease-login .cn-uninstall {
+    border-top: 1px solid var(--cn-line);
+    margin-top: .85em;
+}
+#chatty-netease-login .cn-uninstall button { color: inherit; background: transparent; }
+#chatty-netease-login .cn-setup a { display: inline-block; color: var(--cn-accent); }
