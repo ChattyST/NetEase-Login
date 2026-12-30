@@ -1,0 +1,108 @@
+/* Copyright (c) 2026 ChattyST. See LICENSE and README.md for terms and credits. */
+#chatty-netease-login {
+    --cn-accent: var(--pm-em, var(--SmartThemeBodyColor, currentColor));
+    --cn-line: color-mix(in srgb, currentColor 16%, transparent);
+    min-width: 0;
+    color: var(--pm-ink, var(--SmartThemeBodyColor, inherit));
+    font-family: inherit;
+}
+#chatty-netease-login [hidden] { display: none !important; }
+#chatty-netease-login summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75em;
+    cursor: pointer;
+    font-weight: 600;
+    list-style: none;
+    user-select: none;
+    min-height: 44px;
+    padding: .55em .3em;
+}
+#chatty-netease-login summary::-webkit-details-marker { display: none; }
+#chatty-netease-login summary::after {
+    content: "";
+    height: .48em;
+    width: .48em;
+    margin-right: .35em;
+    border: solid currentColor;
+    border-width: 0 1.7px 1.7px 0;
+    transform: rotate(45deg) translateY(-.17em);
+}
+#chatty-netease-login details[open] > summary::after { transform: rotate(225deg) translateY(-.15em); }
+#chatty-netease-login .cn-panel {
+    padding: 4px 6px 15px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .7rem;
+    overflow-wrap: anywhere;
+    text-shadow: none;
+    line-height: 1.55;
+}
+#chatty-netease-login .cn-state { font-weight: 600; color: var(--cn-accent); }
+#chatty-netease-login .cn-note { font-size: .91em; opacity: .86; }
+#chatty-netease-login .cn-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: .9em;
+    min-height: 36px;
+}
+#chatty-netease-login input[type="checkbox"] {
+    accent-color: var(--cn-accent);
+    width: 17px;
+    height: 17px;
+    flex: none;
+    margin: 0;
+}
+#chatty-netease-login .cn-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+#chatty-netease-login button {
+    font: inherit;
+    font-size: .94em;
+    font-weight: 550;
+    background: transparent;
+    color: inherit;
+    border-radius: 12px;
+    min-height: 42px;
+    border: 1px solid var(--cn-line);
+    flex: 1 0 auto;
+    padding: .5em .85em;
+    cursor: pointer;
+    box-shadow: none;
+    text-shadow: none;
+}
+#chatty-netease-login button.cn-primary {
+    background: color-mix(in srgb, var(--cn-accent) 10%, transparent);
+    color: var(--cn-accent);
+    border-color: color-mix(in srgb, var(--cn-accent) 34%, transparent);
+}
+#chatty-netease-login :is(button,summary):focus-visible { outline: 2px solid var(--cn-accent); outline-offset: 2px; }
+#chatty-netease-login button:disabled { opacity: .5; cursor: wait; }
+#chatty-netease-login .cn-qr {
+    display: block;
+    align-self: center;
+    background: #fff;
+    border-radius: 15px;
+    width: min(210px, 82%);
+    max-width: 100%;
+    padding: 7px;
+    aspect-ratio: 1;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+#chatty-netease-login .cn-setup { border-top: 1px solid var(--cn-line); font-size: .92em; }
+#chatty-netease-login .cn-setup code {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    margin: .65em 0;
+    padding: .65em;
+    font-size: .94em;
+    border-radius: 8px;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    color: inherit;
+    user-select: text;
+}
+#chatty-netease-login .cn-setup p { margin: .5em 0; }

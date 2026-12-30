@@ -1,0 +1,20 @@
+{
+  "display_name": "ChattyST · 网易云登录",
+  "loading_order": 135,
+  "requires": [],
+  "optional": [],
+  "dependencies": [],
+  "js": "login.js",
+  "css": "login.css",
+  "author": "ChattyST",
+  "version": "1.0.0",
+  "homePage": "https://github.com/ChattyST/NetEase-Login",
+  "auto_update": false,
+  "hooks": {
+    "activate": "activate",
+    "enable": "activate",
+    "disable": "stop",
+    "delete": "stop",
+    "clean": "stop"
+  }
+}
