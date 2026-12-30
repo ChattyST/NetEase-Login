@@ -91,9 +91,12 @@ node public/scripts/extensions/third-party/NetEase-Login/setup.cjs install
 
 ## 兼容性
 
-使用 SillyTavern 1.20.2 的扩展安装和发现接口、服务器插件加载器进行本地验证。已测试个人与全局目录、重复安装、旧版迁移、卸载及配置保留。1.2.0 的登录、会话更新、播放响应与拒绝处理使用本地模拟数据测试，尚未用真实账号验证音频播放。
+- **安卓实测（Termux）**　使用真实网易云账号扫码登录后，可以读取个人歌单。从 1.1.0 原地升级到 1.2.0 后，ChattyST 播放器在酒馆内成功播放了歌曲。
+- **本地测试**　基于 SillyTavern 1.20.2 验证了个人和全局安装、重复安装、旧版迁移、卸载及配置保留。另用模拟响应测试了登录状态更新、重复播放请求合并，以及 `-460` 和 `429` 的处理。
 
 ## 致谢
+
+### 网易云登录扩展
 
 感谢 [Binaryify](https://github.com/Binaryify) 和 [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) 的贡献者。插件的扫码登录、日推、私人 FM、歌单、收藏和账号播放功能使用了 [NeteaseCloudMusicApi 4.34.1](https://www.npmjs.com/package/NeteaseCloudMusicApi/v/4.34.1) 中的部分模块。上游 GitHub 仓库已归档。本项目独立维护，与网易云音乐官方无隶属关系。
 
@@ -104,6 +107,10 @@ node public/scripts/extensions/third-party/NetEase-Login/setup.cjs install
 - [CryptoJS](https://github.com/brix/crypto-js) 与 [Digital Bazaar · Forge](https://github.com/digitalbazaar/forge) 提供上游模块使用的工具库。
 - [YAML](https://github.com/eemeli/yaml) 用于读取酒馆配置，使用酒馆已经安装的依赖。
 - [SillyTavern 界面扩展文档](https://docs.sillytavern.app/for-contributors/writing-extensions/) 说明扩展清单和加载方式。
+
+### 配套的 ChattyST 播放器
+
+感谢酒馆助手开发团队为 ChattyST 全局脚本提供运行环境，也感谢 **GD 音乐台**、**Motues** 和 **Injahow** 提供音乐接口。播放器会按需调用这些接口，扫码登录由酒馆内的网易云账号服务单独处理。
 
 ## 许可与第三方声明
 
